@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mi Mascota Virtual (Pixel Art)</title>
+    <!-- Carga de Tailwind CSS --><script src="https://cdn.tailwindcss.com"></script>
+    <!-- Carga de la fuente pixelada --><link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: "Pixelify Sans", sans-serif;
+            overflow: hidden;
+            image-rendering: optimizeSpeed;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: -o-crisp-edges;
+            image-rendering: pixelated; /* Para una mejor renderización pixel */
+            -ms-interpolation-mode: nearest-neighbor;
+        }
+        .btn-juego {
+            font-family: "Pixelify Sans", sans-serif;
+            font-weight: 700;
+            padding: 0.75rem 1rem;
+            border-radius: 0.25rem; /* Más cuadrado para pixel art */
+            border-bottom-width: 4px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: all 0.1s ease-in-out;
+            transform: translateY(0);
+        }
+        .btn-juego:active {
+            transform: translateY(2px);
+            border-bottom-width: 2px;
+            box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+        }
+        /* Colores de los botones */
+        .btn-verde { background-color: #22c55e; border-color: #15803d; color: white; }
+        .btn-verde:hover { background-color: #16a34a; }
+        .btn-amarillo { background-color: #eab308; border-color: #a16207; color: white; }
+        .btn-amarillo:hover { background-color: #ca8a04; }
+        .btn-rojo { background-color: #ef4444; border-color: #b91c1c; color: white; }
+        .btn-rojo:hover { background-color: #dc2626; }
+        .btn-azul { background-color: #3b82f6; border-color: #1d4ed8; color: white; }
+        .btn-azul:hover { background-color: #2563eb; }
+        .btn-naranja { background-color: #f97316; border-color: #c2410c; color: white; }
+        .btn-naranja:hover { background-color: #ea580c; }
+        .btn-morado { background-color: #a855f7; border-color: #7e22ce; color: white; }
+        .btn-morado:hover { background-color: #9333ea; }
+        .btn-rosa { background-color: #ec4899; border-color: #be185d; color: white; }
+        .btn-rosa:hover { background-color: #db2777; }
+        
+        #food-options, #wash-options { /* Esta regla ya no es necesaria pero no hace daño */
+            display: none; /* Oculto por defecto */
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-center p-4">
+
+    <h1 class="text-4xl font-bold mb-4 text-cyan-300">Mi Mascota Virtual</h1>
+
+    <!-- Contenedor principal del juego --><div class="bg-gray-800 border-4 border-gray-600 rounded-lg shadow-2xl p-4 w-full max-w-2xl">
+        
+        <!-- Canvas donde se dibuja la mascota --><canvas id="gameCanvas" width="600" height="400" class="bg-gray-200 rounded-md shadow-inner mx-auto block"></canvas>
+
+        <!-- Contenedor de botones (AHORA UNA SOLA BARRA) -->
+        <div class="mt-4 flex flex-wrap justify-center gap-3 p-3 bg-gray-700 rounded-lg">
+            
+            <!-- Comida -->
+            <button id="btn-feed-apple" class="btn-juego btn-verde">🍎 Manzana</button>
+            <button id="btn-feed-pasta" class="btn-juego btn-amarillo">🍝 Pasta</button>
+            <button id="btn-feed-stew" class="btn-juego btn-rojo">🍲 Cocido</button>
+            
+            <!-- Cuidar -->
+            <button id="btn-wash" class="btn-juego btn-azul">🧼 Lavar</button>
+            <button id="btn-walk" class="btn-juego btn-morado">🚪 Pasear</button>
+            
+            <!-- Jugar -->
+            <button id="btn-ball" class="btn-juego btn-naranja">🥎 Pelota</button>
+            <button id="btn-yoyo" class="btn-juego btn-rosa">🪀 Yoyo</button>
+
+        </div>
+
+    </div>
+
+    <script>
+        window.addEventListener('DOMContentLoaded', () => {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+
+            // --- ESTADO DEL JUEGO ---
+            let level = 10.0;
+            let isAlive = true;
+            let petGeneration = 1;
+            let petColor = getRandomColor();
+            let baseSize = 80;
+            let petSize = baseSize;
+
+            // Timestamps para controlar penalizaciones
+            const GAME_DAY_MS = 600000; // Un "día" en el juego son 10 minutos (600,000 ms)
+            let lastWashedTimestamp = Date.now();
+            let lastPlayedTimestamp = Date.now();
+            let lastWalkedTimestamp = Date.now();
+            let lastDayUpdateTimestamp = Date.now();
+
+            // Estado de muerte y respawn
+            let tombstoneMessage = "";
+            let respawnTimer = 0;
+            let lastRespawnTick = 0;
+
+            // Array para textos flotantes (feedback)
+            let floatingTexts = [];
+
+            // Estado para el lavado con esponja
+            let showSponge = false;
+            let spongeX = 0;
+            let spongeY = 0;
+            let isDraggingSponge = false;
+            let washAmount = 0;
+            const WASH_REQUIRED = 5; // Cuántas "fregadas" necesita para lavarse
+            const SPONGE_SIZE = 40;
+
+            // Elementos del DOM para mostrar/ocultar (AHORA TODOS LOS BOTONES)
+            const btnFeedApple = document.getElementById('btn-feed-apple');
+            const btnFeedPasta = document.getElementById('btn-feed-pasta');
+            const btnFeedStew = document.getElementById('btn-feed-stew');
+            const btnWash = document.getElementById('btn-wash');
+            const btnWalk = document.getElementById('btn-walk');
+            const btnBall = document.getElementById('btn-ball');
+            const btnYoyo = document.getElementById('btn-yoyo');
+            
+            // --- FUNCIONES DE LÓGICA ---
+
+            function resetPet(isRebirth = false) {
+                isAlive = true;
+                tombstoneMessage = "";
+                respawnTimer = 0;
+                showSponge = false; // Asegurarse de que la esponja no esté visible
+
+                if (isRebirth) {
+                    level = 0.10;
+                    petGeneration++;
+                } else {
+                    level = 10.0; // Nivel inicial seguro
+                    petGeneration = 1;
+                }
+                
+                petSize = baseSize * Math.pow(0.9, petGeneration - 1); // 10% más pequeño cada gen
+                petColor = getRandomColor();
+
+                // Resetear todos los contadores
+                lastWashedTimestamp = Date.now();
+                lastPlayedTimestamp = Date.now();
+                lastWalkedTimestamp = Date.now();
+                lastDayUpdateTimestamp = Date.now();
+            }
+
+            function getRandomColor() {
+                const colors = ['#f06292', '#ba68c8', '#7986cb', '#4fc3f7', '#81c784', '#fff176', '#ffb74d', '#ff8a65'];
+                return colors[Math.floor(Math.random() * colors.length)];
+            }
+
+            function getFunnyDeathMessage(currentLevel) {
+                const messages = [
+                    "Se olvidó de respirar. (Gen " + petGeneration + ")",
+                    "Intento de fotosíntesis fallido. (Gen " + petGeneration + ")",
+                    "Murió de aburrimiento existencial. (Nivel: " + currentLevel.toFixed(2) + ")",
+                    "Alergia grave al agua del grifo. (Nivel: " + currentLevel.toFixed(2) + ")",
+                    "Declarado 'demasiado quieto' por un comité de caracoles.",
+                    "Se fue a por cocido y no volvió.",
+                    "Sobredosis de... ¿manzana? (Gen " + petGeneration + ")",
+                    "Le dio pereza seguir existiendo.",
+                    "Vio un fantasma y se murió del susto.",
+                    "Error 404: Mascota not found. (Nivel: " + currentLevel.toFixed(2) + ")"
+                ];
+                return messages[Math.floor(Math.random() * messages.length)];
+            }
+
+            function showFloatingText(text, color) {
+                floatingTexts.push({
+                    text: text,
+                    x: canvas.width / 2,
+                    y: canvas.height / 2 - petSize,
+                    alpha: 1.0,
+                    color: color,
+                    size: 22 // Tamaño de texto por defecto
+                });
+            }
+
+            // --- FUNCIONES DE ACCIONES (BOTONES) ---
+
+            // Función global para manejar la alimentación
+            window.feed = function(foodType) {
+                if (!isAlive || showSponge) return; // No se puede alimentar si hay esponja
+                let points = 0;
+                let text = "";
+                if (foodType === 'apple') {
+                    points = 0.25;
+                    text = "+0.25";
+                } else if (foodType === 'pasta') {
+                    points = 0.50;
+                    text = "+0.50";
+                } else if (foodType === 'stew') {
+                    points = 1.0;
+                    text = "+1.00";
+                }
+                level += points;
+                showFloatingText(text, 'rgb(0, 200, 0)');
+                // hideFoodOptions(); // Ya no es necesario
+            }
+
+            // --- ESTAS FUNCIONES YA NO SE USAN ---
+            // function toggleFoodOptions() { ... }
+            // function hideFoodOptions() { ... }
+
+            function startWash() {
+                if (!isAlive || showSponge) return;
+                showSponge = true;
+                washAmount = 0;
+                spongeX = canvas.width / 2 - SPONGE_SIZE / 2;
+                spongeY = canvas.height / 2 - SPONGE_SIZE / 2;
+                showFloatingText('¡Friegame!', 'rgb(0, 150, 255)');
+                // Deshabilita todos los demás botones
+                btnFeedApple.disabled = true;
+                btnFeedPasta.disabled = true;
+                btnFeedStew.disabled = true;
+                btnWalk.disabled = true;
+                btnBall.disabled = true;
+                btnYoyo.disabled = true;
+            }
+
+            function endWash(isCancel = false) {
+                showSponge = false;
+                
+                if (isCancel) {
+                    showFloatingText('Lavado cancelado', 'rgb(255, 100, 0)');
+                } else if (washAmount >= WASH_REQUIRED * 10) { // Multiplicado por 10 en el listener de mousemove
+                    level += 0.50;
+                    lastWashedTimestamp = Date.now();
+                    showFloatingText('+0.50 ¡Limpio!', 'rgb(0, 150, 255)');
+                } else {
+                    showFloatingText('¡Fregado insuficiente!', 'rgb(255, 0, 0)');
+                }
+                
+                washAmount = 0;
+                // Habilita todos los botones
+                btnWash.disabled = false; // Asegurarse de que el de lavar esté habilitado
+                btnFeedApple.disabled = false;
+                btnFeedPasta.disabled = false;
+                btnFeedStew.disabled = false;
+                btnWalk.disabled = false;
+                btnBall.disabled = false;
+                btnYoyo.disabled = false;
+            }
+
+            function play(gameType) {
+                if (!isAlive || showSponge) return;
+                let points = 0;
+                let text = "";
+                if (gameType === 'ball') {
+                    points = 0.50;
+                    text = "+0.50 ¡Juego!";
+                } else if (gameType === 'yoyo') {
+                    points = 1.0;
+                    text = "+1.00 ¡Yoyo!";
+                }
+                level += points;
+                lastPlayedTimestamp = Date.now();
+                showFloatingText(text, 'rgb(255, 100, 0)');
+            }
+
+            function toggleWash() {
+                if (showSponge) {
+                    // Si la esponja está activa, la cancelamos
+                    endWash(true); // Llama a endWash con el flag de cancelar
+                } else if (isAlive) {
+                    // Si no está activa, la iniciamos
+                    startWash();
+                }
+            }
+
+            function walk() {
+                if (!isAlive || showSponge) return;
+                level += 0.75;
+                lastWalkedTimestamp = Date.now();
+                showFloatingText('+0.75 ¡Paseo!', 'rgb(150, 0, 200)');
+            }
+
+            // --- FUNCIONES DE DIBUJADO ---
+
+            function drawPet() {
+                const x = canvas.width / 2;
+                const y = canvas.height / 2;
+                
+                ctx.fillStyle = petColor;
+
+                // Forma de blob pixelado
+                const halfSize = petSize / 2;
+                const quarterSize = petSize / 4;
+
+                ctx.fillRect(x - halfSize, y - halfSize, petSize, petSize);
+                ctx.fillRect(x - quarterSize * 3, y - quarterSize * 3, quarterSize * 2, quarterSize * 2);
+                ctx.fillRect(x + quarterSize, y - quarterSize * 3, quarterSize * 2, quarterSize * 2);
+                ctx.fillRect(x - quarterSize * 3, y + quarterSize, quarterSize * 2, quarterSize * 2);
+                ctx.fillRect(x + quarterSize, y + quarterSize, quarterSize * 2, quarterSize * 2);
+
+
+                // Ojos pixelados
+                const eyeSize = Math.max(4, petSize / 10);
+                const eyeOffsetX = petSize / 4;
+                const eyeOffsetY = -petSize / 4;
+
+                ctx.fillStyle = 'white';
+                ctx.fillRect(x - eyeOffsetX - eyeSize, y + eyeOffsetY - eyeSize, eyeSize * 2, eyeSize * 2);
+                ctx.fillRect(x + eyeOffsetX - eyeSize, y + eyeOffsetY - eyeSize, eyeSize * 2, eyeSize * 2);
+
+                ctx.fillStyle = 'black';
+                ctx.fillRect(x - eyeOffsetX - eyeSize/2, y + eyeOffsetY - eyeSize/2, eyeSize, eyeSize);
+                ctx.fillRect(x + eyeOffsetX - eyeSize/2, y + eyeOffsetY - eyeSize/2, eyeSize, eyeSize);
+                
+                // Boca pixelada
+                const mouthWidth = petSize / 3;
+                const mouthHeight = petSize / 8;
+                ctx.fillStyle = 'black';
+                ctx.fillRect(x - mouthWidth / 2, y + petSize / 4, mouthWidth, mouthHeight);
+            }
+
+            function drawSponge() {
+                if (!showSponge) return;
+                const s = SPONGE_SIZE;
+                ctx.fillStyle = '#fafa6f'; // Amarillo pixel
+                ctx.fillRect(spongeX, spongeY, s, s);
+                ctx.fillStyle = '#e0c03f'; // Sombra
+                ctx.fillRect(spongeX + s / 4, spongeY + s / 4, s / 2, s / 2);
+                ctx.fillStyle = '#8f6f3f'; // Suciedad
+                ctx.fillRect(spongeX + s / 8, spongeY + s / 8, s / 4, s / 4);
+                ctx.fillRect(spongeX + s * 5 / 8, spongeY + s * 5 / 8, s / 4, s / 4);
+            }
+
+            function drawTombstone() {
+                const x = canvas.width / 2;
+                const y = canvas.height / 2;
+                const w = 120;
+                const h = 180;
+                
+                ctx.fillStyle = '#889';
+                // Base
+                ctx.fillRect(x - w / 2 - 10, y + h / 2 - 20, w + 20, 20);
+                // Lápida
+                ctx.fillRect(x - w / 2, y - h / 2, w, h);
+                // Parte superior
+                ctx.fillRect(x - w/2, y - h/2 - w/4, w, w/4);
+                ctx.fillRect(x - w/4, y - h/2 - w/2, w/2, w/4);
+
+
+                // Texto
+                ctx.fillStyle = '#334';
+                ctx.font = '36px "Pixelify Sans"';
+                ctx.textAlign = 'center';
+                ctx.fillText("R.I.P.", x, y - h / 4);
+
+                // Mensaje divertido
+                ctx.font = '16px "Pixelify Sans"';
+                wrapText(ctx, tombstoneMessage, x, y, w - 20, 18);
+
+                // Timer de respawn
+                ctx.fillStyle = '#111';
+                ctx.font = '18px "Pixelify Sans"';
+                ctx.fillText(`Respawn en: ${respawnTimer}s`, x, y + h / 2 + 10);
+            }
+
+            function wrapText(context, text, x, y, maxWidth, lineHeight) {
+                let words = text.split(' ');
+                let line = '';
+                for (let n = 0; n < words.length; n++) {
+                    let testLine = line + words[n] + ' ';
+                    let metrics = context.measureText(testLine);
+                    let testWidth = metrics.width;
+                    if (testWidth > maxWidth && n > 0) {
+                        context.fillText(line, x, y);
+                        line = words[n] + ' ';
+                        y += lineHeight;
+                    } else {
+                        line = testLine;
+                    }
+                }
+                context.fillText(line, x, y);
+            }
+
+            function drawUI() {
+                ctx.fillStyle = '#222';
+                ctx.font = '24px "Pixelify Sans"';
+                ctx.textAlign = 'left';
+                ctx.fillText(`Nivel: ${level.toFixed(2)}`, 20, 40);
+                ctx.fillText(`Generación: ${petGeneration}`, 20, 70);
+
+                // Barras de estado (timers)
+                const now = Date.now();
+                const washTime = (GAME_DAY_MS - (now - lastWashedTimestamp)) / 1000;
+                const playTime = (GAME_DAY_MS - (now - lastPlayedTimestamp)) / 1000;
+                const walkTime = (GAME_DAY_MS - (now - lastWalkedTimestamp)) / 1000;
+                
+                ctx.font = '16px "Pixelify Sans"';
+                ctx.textAlign = 'right';
+                ctx.fillStyle = washTime > GAME_DAY_MS / 4000 ? '#3b82f6' : '#ef4444'; // Alerta antes de 1/4 de día
+                ctx.fillText(`Limpieza: ${Math.max(0, washTime).toFixed(0)}s`, canvas.width - 20, 40);
+                
+                ctx.fillStyle = playTime > GAME_DAY_MS / 4000 ? '#f97316' : '#ef4444';
+                ctx.fillText(`Diversión: ${Math.max(0, playTime).toFixed(0)}s`, canvas.width - 20, 60);
+                
+                ctx.fillStyle = walkTime > GAME_DAY_MS / 4000 ? '#a855f7' : '#ef4444';
+                ctx.fillText(`Paseo: ${Math.max(0, walkTime).toFixed(0)}s`, canvas.width - 20, 80);
+            }
+
+            function drawFloatingTexts() {
+                ctx.textAlign = 'center';
+                for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                    const txt = floatingTexts[i];
+                    txt.y -= 0.5; // Sube más lento
+                    txt.alpha -= 0.01; // Se desvanece más lento
+                    
+                    ctx.font = `${txt.size}px "Pixelify Sans"`;
+                    ctx.fillStyle = `rgba(${txt.color.match(/\d+/g).join(',')}, ${txt.alpha})`; // Extraer RGB de color
+                    ctx.fillText(txt.text, txt.x, txt.y);
+
+                    if (txt.alpha <= 0) {
+                        floatingTexts.splice(i, 1);
+                    }
+                }
+            }
+
+            // --- GESTIÓN DE EVENTOS DE MOUSE PARA LA ESPONJA ---
+            canvas.addEventListener('mousedown', (e) => {
+                if (!showSponge) return;
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+
+                if (mouseX > spongeX && mouseX < spongeX + SPONGE_SIZE &&
+                    mouseY > spongeY && mouseY < spongeY + SPONGE_SIZE) {
+                    isDraggingSponge = true;
+                }
+            });
+
+            canvas.addEventListener('mousemove', (e) => {
+                if (!isDraggingSponge || !showSponge) return;
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+
+                spongeX = mouseX - SPONGE_SIZE / 2;
+                spongeY = mouseY - SPONGE_SIZE / 2;
+
+                // Comprobar si la esponja está sobre la mascota
+                const petCenterX = canvas.width / 2;
+                const petCenterY = canvas.height / 2;
+                const petRadius = petSize / 2;
+
+                const dist = Math.sqrt(Math.pow(spongeX + SPONGE_SIZE/2 - petCenterX, 2) + Math.pow(spongeY + SPONGE_SIZE/2 - petCenterY, 2));
+                if (dist < petRadius + SPONGE_SIZE/4) { // Si la esponja se superpone con la mascota
+                    washAmount++;
+                    if (washAmount >= WASH_REQUIRED * 10) { // Multiplicamos para que haya que moverla más
+                        endWash(false); // Llama a endWash sin cancelar
+                    }
+                }
+            });
+
+            canvas.addEventListener('mouseup', () => {
+                if (isDraggingSponge) {
+                    isDraggingSponge = false;
+                    // No terminar el lavado aquí, solo cuando se alcance washAmount
+                }
+            });
+
+            canvas.addEventListener('mouseleave', () => {
+                isDraggingSponge = false; // Detener arrastre si el mouse sale del canvas
+            });
+
+            // --- BUCLE PRINCIPAL DEL JUEGO ---
+
+            function gameLoop() {
+                const now = Date.now();
+                
+                // Limpiar el canvas
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // Fondo del canvas
+                ctx.fillStyle = '#f0f4f8';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                if (isAlive) {
+                    // --- LÓGICA DE SUPERVIVENCIA Y PENALIZACIONES ---
+
+                    // 1. Sobrevivir al día
+                    if (now - lastDayUpdateTimestamp > GAME_DAY_MS) {
+                        level += 0.10;
+                        lastDayUpdateTimestamp = now;
+                        showFloatingText('+0.10 ¡Sobrevivió!', 'rgb(200, 200, 0)');
+                    }
+                    
+                    // 2. Penalización por no lavar
+                    if (now - lastWashedTimestamp > GAME_DAY_MS) {
+                        level -= 1.0;
+                        lastWashedTimestamp = now;
+                        showFloatingText('-1.00 ¡Sucio!', 'rgb(255, 0, 0)');
+                    }
+
+                    // 3. Penalización por no jugar
+                    if (now - lastPlayedTimestamp > GAME_DAY_MS) {
+                        level -= 0.50;
+                        lastPlayedTimestamp = now;
+                        showFloatingText('-0.50 ¡Aburrido!', 'rgb(255, 0, 0)');
+                    }
+
+                    // 4. Penalización por no pasear
+                    if (now - lastWalkedTimestamp > GAME_DAY_MS) {
+                        level -= 1.0;
+                        lastWalkedTimestamp = now;
+                        showFloatingText('-1.00 ¡Encerrado!', 'rgb(255, 0, 0)');
+                    }
+
+                    // --- COMPROBACIONES DE ESTADO ---
+
+                    // 5. Comprobar si sube de nivel (Rebirth)
+                    if (level >= 100.0) {
+                        showFloatingText('¡EVOLUCIÓN!', 'rgb(0, 255, 0)', 30);
+                        setTimeout(() => resetPet(true), 1000); // Dar un segundo para ver el mensaje
+                    }
+
+                    // 6. Comprobar si muere
+                    if (level < 0.10) {
+                        isAlive = false;
+                        tombstoneMessage = getFunnyDeathMessage(level);
+                        respawnTimer = 20;
+                        lastRespawnTick = now;
+                        // Asegurarse de ocultar la esponja si está activa
+                        showSponge = false; 
+                        // Habilitar todos los botones al morir
+                        btnWash.disabled = false;
+                        btnFeedApple.disabled = false;
+                        btnFeedPasta.disabled = false;
+                        btnFeedStew.disabled = false;
+                        btnWalk.disabled = false;
+                        btnBall.disabled = false;
+                        btnYoyo.disabled = false;
+                        // hideFoodOptions(); // Ya no es necesario
+                    }
+
+                    // Dibujar mascota
+                    drawPet();
+
+                } else {
+                    // --- LÓGICA DE MUERTE Y RESPAWN ---
+                    
+                    if (now - lastRespawnTick > 1000) {
+                        if(respawnTimer > 0) {
+                            respawnTimer--;
+                        }
+                        lastRespawnTick = now;
+                    }
+
+                    if (respawnTimer <= 0) {
+                        resetPet(false);
+                    }
+                    
+                    // Dibujar tumba
+                    drawTombstone();
+                }
+
+                // Dibujar esponja si está activa
+                drawSponge();
+
+                // Dibujar UI y textos flotantes encima de todo
+                drawUI();
+                drawFloatingTexts();
+
+                // Solicitar el próximo frame
+                requestAnimationFrame(gameLoop);
+            }
+
+            // --- INICIALIZACIÓN ---
+
+            // Asignar eventos a los botones
+            btnFeedApple.addEventListener('click', () => feed('apple'));
+            btnFeedPasta.addEventListener('click', () => feed('pasta'));
+            btnFeedStew.addEventListener('click', () => feed('stew'));
+            btnWash.addEventListener('click', toggleWash);
+            btnWalk.addEventListener('click', walk);
+            btnBall.addEventListener('click', () => play('ball'));
+            btnYoyo.addEventListener('click', () => play('yoyo'));
+
+            // Empezar el juego
+            resetPet(false);
+            gameLoop(); // Inicia el bucle de animación
+        });
+    </script>
+</body>
+</html>
+
